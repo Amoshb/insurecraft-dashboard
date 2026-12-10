@@ -1,12 +1,18 @@
 import pandas as pd
 import plotly.express as px
-import psycopg2
 import streamlit as st
-from db import COLUMNS, database_settings, load_claims
+from sqlalchemy.exc import ArgumentError, DBAPIError, OperationalError
+
+from config import get_settings
+from db import COLUMNS, load_claims
 
 
 st.set_page_config(page_title="InsureCraft Claims Dashboard", page_icon="📊", layout="wide")
-cached_load_claims = st.cache_data(ttl=300, show_spinner="Loading claims…")(load_claims)
+
+
+@st.cache_data(ttl=300, show_spinner="Loading claims…")
+def load_data(source_db_url: str, schema: str, source: str) -> pd.DataFrame:
+    return load_claims(source_db_url, schema, source)
 
 
 def demo_claims():
@@ -24,13 +30,17 @@ def demo_claims():
 
 
 st.title("InsureCraft Claims Dashboard")
-database_url, schema, source = database_settings()
-if database_url:
+settings = get_settings()
+if settings.source_db_url:
     try:
-        claims = cached_load_claims(database_url, schema, source)
-    except (psycopg2.Error, ValueError) as error:
-        if isinstance(error, (ValueError, psycopg2.OperationalError)) and not getattr(error, "pgcode", None):
-            st.error("Could not connect to PostgreSQL. Check DATABASE_URL against your DBeaver connection.")
+        claims = load_data(settings.source_db_url, settings.target_schema, settings.claims_table)
+    except (ArgumentError, ValueError):
+        st.error("Check that the database setting contains a valid PostgreSQL connection URL.")
+        st.stop()
+    except DBAPIError as error:
+        code = getattr(error.orig, "pgcode", None)
+        if isinstance(error, OperationalError) and not code:
+            st.error("Could not connect to PostgreSQL. Check your connection URL against DBeaver.")
         else:
             messages = {
                 "42P01": "PostgreSQL could not find the configured table or view.",
@@ -38,9 +48,8 @@ if database_url:
                 "42703": "The source is missing a column required by the dashboard.",
                 "42501": "The database user lacks permission to read the source.",
             }
-            code = error.pgcode
             st.error(messages.get(code, f"PostgreSQL could not load claims (SQLSTATE {code or 'unavailable'})."))
-            st.text(f"Configured source: {schema}.{source}")
+            st.text(f"Configured source: {settings.target_schema}.{settings.claims_table}")
         st.stop()
 else:
     st.info("Demo data · Synthetic claims for reviewing the dashboard.")

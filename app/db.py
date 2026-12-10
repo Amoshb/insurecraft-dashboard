@@ -1,11 +1,7 @@
-import os
-from contextlib import closing
-from pathlib import Path
-
 import pandas as pd
-import psycopg2
-from dotenv import dotenv_values
-from psycopg2 import sql
+from sqlalchemy import column, create_engine, select, table
+from sqlalchemy.engine import make_url
+from sqlalchemy.exc import ArgumentError
 
 
 COLUMNS = [
@@ -14,22 +10,19 @@ COLUMNS = [
 ]
 
 
-def database_settings():
-    settings = dotenv_values(Path(__file__).resolve().parents[1] / ".env")
-    return (
-        settings.get("DATABASE_URL", os.getenv("DATABASE_URL")) or "",
-        settings.get("DB_SCHEMA", os.getenv("DB_SCHEMA")) or "w5_g3",
-        settings.get("DB_SOURCE", os.getenv("DB_SOURCE")) or "claims_summary",
-    )
+def load_claims(database_url: str, schema: str, source: str) -> pd.DataFrame:
+    url = make_url(database_url)
+    if url.get_backend_name() not in {"postgres", "postgresql"}:
+        raise ArgumentError("The dashboard requires a PostgreSQL URL.")
 
-
-def load_claims(database_url, schema, source):
-    query = sql.SQL("SELECT {} FROM {}").format(
-        sql.SQL(", ").join(map(sql.Identifier, COLUMNS)),
-        sql.Identifier(schema, source),
+    engine = create_engine(
+        url.set(drivername="postgresql+psycopg2"),
+        connect_args={"connect_timeout": 5, "options": "-c default_transaction_read_only=on"},
+        hide_parameters=True,
     )
-    with closing(psycopg2.connect(database_url, connect_timeout=5)) as connection:
-        connection.set_session(readonly=True)
-        with connection.cursor() as cursor:
-            cursor.execute(query)
-            return pd.DataFrame(cursor.fetchall(), columns=COLUMNS)
+    relation = table(source, *(column(name) for name in COLUMNS), schema=schema)
+    try:
+        with engine.connect() as connection:
+            return pd.read_sql_query(select(relation), connection)
+    finally:
+        engine.dispose()
