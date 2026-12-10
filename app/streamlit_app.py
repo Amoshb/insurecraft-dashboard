@@ -1,5 +1,4 @@
 import pandas as pd
-import plotly.express as px
 import streamlit as st
 from sqlalchemy.exc import ArgumentError, DBAPIError, OperationalError
 
@@ -28,6 +27,13 @@ def demo_claims():
         columns=COLUMNS,
     )
 
+
+page = st.navigation([
+    st.Page("pages/claim_volume.py", title="Claim volume", default=True),
+    st.Page("pages/processing_times.py", title="Processing times", url_path="processing"),
+    st.Page("pages/payments.py", title="Payments", url_path="payments"),
+    st.Page("pages/regional_performance.py", title="Regional performance", url_path="regions"),
+])
 
 st.title("InsureCraft Claims Dashboard")
 settings = get_settings()
@@ -69,82 +75,56 @@ for column in ("days_to_report", "days_open", "total_paid", "latitude", "longitu
 for column in ("days_to_report", "days_open"):
     claims[column] = claims[column].where(claims[column].ge(0))
 
-st.sidebar.header("Dashboard Filters")
-st.sidebar.caption("Choose any values to include. Leave a filter empty to include all values.")
+FILTERS = (
+    ("region", "Region", "regions"),
+    ("peril", "Peril", "perils"),
+    ("status", "Status", "statuses"),
+    ("year", "Report year", "years"),
+)
+
+
+def reset_filters():
+    for column, _, _ in FILTERS:
+        st.session_state.pop(f"filter_{column}", None)
+
+
+st.sidebar.header("Dashboard filters")
+st.sidebar.caption("These filters apply to all pages. Leave a filter blank to include all values.")
+st.sidebar.button("Reset filters", on_click=reset_filters)
 filtered = claims
-for column, label, plural in (
-    ("region", "Region", "regions"), ("peril", "Peril", "perils"),
-    ("status", "Status", "statuses"), ("year", "Year", "years"),
-):
+for column, label, plural in FILTERS:
     options = sorted(claims[column].dropna().unique())
-    selected = st.sidebar.multiselect(label, options, placeholder=f"All {plural}")
+    selected = st.sidebar.multiselect(
+        label, options, placeholder=f"All {plural}", key=f"filter_{column}",
+    )
     if selected:
         filtered = filtered[filtered[column].isin(selected)]
 
-st.subheader("Claims Performance Overview")
+st.caption(f"Showing {len(filtered):,} of {len(claims):,} claims")
 if filtered.empty:
     st.info("No claims match the selected filters.")
     st.stop()
 
-median_days = filtered["days_open"].median()
-count, paid, duration, regions = st.columns(4)
-count.metric("Total claims", f"{len(filtered):,}")
-paid.metric("Total paid", f"{filtered['total_paid'].sum():,.2f}")
-duration.metric("Median days open", f"{median_days:,.1f}" if pd.notna(median_days) else "N/A")
-regions.metric("Regions covered", filtered.loc[filtered["region"] != "Unknown", "region"].nunique())
 
-st.subheader("Claim timing by status")
-st.caption("Days open runs from report to closure or the model’s cut-off date. "
-           "Days to report runs from loss to report.")
-timing = (
-    filtered.groupby("status", as_index=False)[["days_open", "days_to_report"]]
-    .median()
-    .rename(columns={"days_open": "Days open", "days_to_report": "Days to report"})
-    .melt(id_vars="status", var_name="Measure", value_name="Median days")
-    .dropna(subset=["Median days"])
+def format_days(days):
+    return f"{days:,.1f} days" if pd.notna(days) else "N/A"
+
+
+def format_amount(amount):
+    return f"{amount:,.2f}" if pd.notna(amount) else "N/A"
+
+
+count, paid, duration, reporting = st.columns(4)
+count.metric("Total claims", f"{len(filtered):,}", border=True)
+paid.metric("Total paid", format_amount(filtered["total_paid"].sum(min_count=1)), border=True)
+duration.metric(
+    "Median days open", format_days(filtered["days_open"].median()), border=True,
+    help="From report to closure, or to the model’s cut-off date for claims without a closure date.",
 )
-if timing.empty:
-    st.info("No timing data for the selected claims.")
-else:
-    st.plotly_chart(px.bar(timing, x="Median days", y="status", color="Measure",
-                           barmode="group", labels={"status": "Status"}))
+reporting.metric(
+    "Median time to report", format_days(filtered["days_to_report"].median()), border=True,
+    help="From loss to report. Missing or negative durations are excluded from timing metrics.",
+)
 
-st.subheader("Claims over time")
-st.caption("Grouped by report year. Claims without a valid report date are excluded from this chart.")
-per_year = filtered.groupby("year").size().rename("Claims").reset_index()
-if per_year.empty:
-    st.info("No report dates for the selected claims.")
-else:
-    st.line_chart(per_year, x="year", y="Claims", x_label="Report year")
-
-st.subheader("Claim duration by region")
-located = filtered[
-    filtered["latitude"].between(-90, 90)
-    & filtered["longitude"].between(-180, 180)
-    & (filtered["region"] != "Unknown")
-]
-regional = located.groupby("region", as_index=False).agg(
-    latitude=("latitude", "mean"),
-    longitude=("longitude", "mean"),
-    claims=("region", "size"),
-    median_days=("days_open", "median"),
-).dropna(subset=["median_days"])
-if regional.empty:
-    st.info("No regional locations with duration data match the selected filters.")
-else:
-    st.caption("Each marker shows the average location and median days open for claims with coordinates in that region.")
-    st.plotly_chart(px.scatter_map(
-        regional, lat="latitude", lon="longitude", color="median_days", size="claims",
-        hover_name="region", hover_data={"latitude": False, "longitude": False},
-        labels={"claims": "Claims", "median_days": "Median days open"},
-        map_style="carto-positron", zoom=4.5,
-    ))
-
-with st.expander("Show regional data"):
-    st.dataframe(
-        filtered.groupby("region", as_index=False).agg(
-            Claims=("region", "size"), Total_paid=("total_paid", "sum"),
-            Median_days_open=("days_open", "median"),
-        ),
-        hide_index=True,
-    )
+st.session_state["filtered_claims"] = filtered
+page.run()
