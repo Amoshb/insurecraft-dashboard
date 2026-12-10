@@ -26,7 +26,7 @@ else:
         hover_name="region",
         hover_data={"latitude": False, "longitude": False, "median_days": ":.1f"},
         labels={"claims": "Mapped claims", "median_days": "Median days open"},
-        color_continuous_scale="Teal", map_style="carto-positron", zoom=4,
+        color_continuous_scale="Teal", map_style="carto-positron", center={"lat": 54.5, "lon": -3.5}, zoom=4.5,
     ))
 
 st.subheader("Regional breakdown")
