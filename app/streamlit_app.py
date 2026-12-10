@@ -28,8 +28,19 @@ database_url, schema, source = database_settings()
 if database_url:
     try:
         claims = cached_load_claims(database_url, schema, source)
-    except psycopg2.Error:
-        st.error("Could not load claims. Check the database connection, schema, source, and read permissions.")
+    except (psycopg2.Error, ValueError) as error:
+        if isinstance(error, (ValueError, psycopg2.OperationalError)) and not getattr(error, "pgcode", None):
+            st.error("Could not connect to PostgreSQL. Check DATABASE_URL against your DBeaver connection.")
+        else:
+            messages = {
+                "42P01": "PostgreSQL could not find the configured table or view.",
+                "3F000": "PostgreSQL could not find the configured schema.",
+                "42703": "The source is missing a column required by the dashboard.",
+                "42501": "The database user lacks permission to read the source.",
+            }
+            code = error.pgcode
+            st.error(messages.get(code, f"PostgreSQL could not load claims (SQLSTATE {code or 'unavailable'})."))
+            st.text(f"Configured source: {schema}.{source}")
         st.stop()
 else:
     st.info("Demo data · Synthetic claims for reviewing the dashboard.")

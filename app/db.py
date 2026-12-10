@@ -17,9 +17,9 @@ COLUMNS = [
 def database_settings():
     settings = dotenv_values(Path(__file__).resolve().parents[1] / ".env")
     return (
-        os.getenv("DATABASE_URL", settings.get("DATABASE_URL")) or "",
-        os.getenv("DB_SCHEMA", settings.get("DB_SCHEMA")) or "public",
-        os.getenv("DB_SOURCE", settings.get("DB_SOURCE")) or "claim_summary",
+        settings.get("DATABASE_URL", os.getenv("DATABASE_URL")) or "",
+        settings.get("DB_SCHEMA", os.getenv("DB_SCHEMA")) or "w5_g3",
+        settings.get("DB_SOURCE", os.getenv("DB_SOURCE")) or "claims_summary",
     )
 
 
